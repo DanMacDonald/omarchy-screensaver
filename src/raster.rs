@@ -762,7 +762,9 @@ mod tests {
             eprintln!("no monospace font; skipping");
             return;
         };
-        if resolve_fallback_font('ｱ').is_none() {
+        let has_katakana = has_font_for(&rasterizer.fonts[0], 'ｱ');
+        let has_wide = has_font_for(&rasterizer.fonts[0], 'ア');
+        if !has_katakana {
             eprintln!("no katakana fallback font; skipping");
             return;
         }
@@ -777,8 +779,17 @@ mod tests {
             assert!(glyph.coverage.iter().any(|&a| a > 0), "empty '{ch}'");
             assert_ne!(glyph, notdef, "'{ch}' fell back to .notdef");
         }
-        let wide = rasterizer.glyph('ア', 1).clone();
-        assert!(wide.width > 0 && wide.width as i32 <= rasterizer.cell_width + 2);
+        if has_wide {
+            let wide = rasterizer.glyph('ア', 1).clone();
+            assert!(wide.width > 0 && wide.width as i32 <= rasterizer.cell_width + 2);
+        }
+    }
+
+    fn has_font_for(primary: &FontFace, ch: char) -> bool {
+        primary.glyph_index(ch).is_some()
+            || resolve_fallback_font(ch)
+                .and_then(|(path, index)| FontFace::load(&path, index).ok())
+                .is_some_and(|face| face.glyph_index(ch).is_some())
     }
 
     #[test]
@@ -802,8 +813,9 @@ mod tests {
         )
         .unwrap();
         let mut incremental = vec![0u8; width as usize * height as usize * 4];
+        let mut oracle = vec![0u8; incremental.len()];
         let mut previous = Vec::new();
-        for _ in 0..80 {
+        for frame in 0..80 {
             animation.advance().unwrap();
             let current = animation.cells();
             if previous.len() == current.len() {
@@ -816,12 +828,11 @@ mod tests {
                     .unwrap();
                 previous.resize(current.len(), Cell::default());
             }
+            rasterizer
+                .render(&mut oracle, width, height, current, cols, rows, scale)
+                .unwrap();
+            assert_eq!(incremental, oracle, "frame {frame} diverged from full render");
             previous.copy_from_slice(current);
         }
-        let mut oracle = vec![0u8; incremental.len()];
-        rasterizer
-            .render(&mut oracle, width, height, animation.cells(), cols, rows, scale)
-            .unwrap();
-        assert_eq!(incremental, oracle);
     }
 }
